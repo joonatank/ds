@@ -1,0 +1,101 @@
+#pragma once
+
+#include <cstdlib>
+#include <exception>
+#include <iostream>
+#include <vector>
+#include <string>
+#include <functional> // For std::function
+
+// --- Global Test Counters ---
+static int g_total_tests = 0;
+static int g_failed_tests = 0;
+
+// --- Test Case Registration ---
+// A vector to store all test functions
+static std::vector<std::function<void()>> g_test_cases;
+
+// A helper struct whose constructor registers the test function
+struct TestRegister {
+    TestRegister(std::function<void()> test_func) {
+        g_test_cases.push_back(test_func);
+    }
+};
+
+// Macro to define a test case function and automatically register it.
+// This uses a static object whose constructor adds the test function to our list.
+// TODO allow spaces in names
+#define TEST_CASE(name) \
+    void test_##name(); /* Forward declaration for some compilers/standards */ \
+    static TestRegister register_test_##name([](){ \
+        std::cout << "\n\033[1mRunning Test: " << #name << "\033[0m\n"; /* Bold test name */ \
+        test_##name(); \
+    }); \
+    void test_##name()
+
+#define SIMPLE_TEST_COMMON_ASSERT(condition, msg_stream) \
+    do { \
+        g_total_tests++; \
+        if (!(condition)) { \
+            g_failed_tests++; \
+            std::cerr << "\033[31mFAIL\033[0m: " << __FILE__ << ":" << __LINE__ << " (" << __func__ << ") - Condition failed: " #condition; \
+            msg_stream; /* This inserts the custom message part */ \
+            std::cerr << std::endl; \
+        } \
+    } while (0)
+
+#define EXPECT_TRUE(condition, message) SIMPLE_TEST_COMMON_ASSERT(condition, (std::cerr << " -> " << message))
+
+#define EXPECT_FALSE(condition, message) SIMPLE_TEST_COMMON_ASSERT(!(condition), (std::cerr << " -> " << message))
+
+#define EXPECT_EQ(actual, expected)\
+   do { \
+      auto e = (expected); \
+      auto a = (actual); \
+      SIMPLE_TEST_COMMON_ASSERT(e == a, (std::cerr << " -> Expected: " << e << ", Actual: " << a)); \
+    } while (0)
+
+#define EXPECT_EQ_MSG(actual, expected, message)\
+   do { \
+      auto e = (expected); \
+      auto a = (actual); \
+      SIMPLE_TEST_COMMON_ASSERT(e == a, (std::cerr << " -> Expected: " << e << ", Actual: " << a) << message) ;\
+    } while (0)
+
+#define EXPECT_NE(val1, val2, message) \
+    do { \
+        auto v1 = (val1); \
+        auto v2 = (val2); \
+        SIMPLE_TEST_COMMON_ASSERT(v1 != v2, (std::cerr << " -> Value1: " << v1 << ", Value2: " << v2 << " -> " << message)); \
+    } while (0)
+
+#define EXPECT_GT(val1, val2, message) \
+    do { \
+        auto v1 = (val1); \
+        auto v2 = (val2); \
+        SIMPLE_TEST_COMMON_ASSERT(v1 > v2, (std::cerr << " -> Expected " #val1 " (" << v1 << ") to be greater than " #val2 " (" << v2 << ") -> " << message)); \
+    } while (0)
+
+#define EXPECT_HAS_SIZE(vec, length) \
+  EXPECT_EQ(vec.size(), (size_t)length)
+
+#define EXPECT_HAS_CAPACITY(vec, cap) \
+  EXPECT_EQ(vec.capacity(), (size_t)cap)
+
+// --- Main Test Runner ---
+int run_all_tests() {
+    std::cout << "--- Starting Custom Unit Tests ---\n";
+
+    for (const auto& test_case : g_test_cases) {
+        test_case();
+    }
+
+    std::cout << "\n--- Test Summary ---\n";
+    if (g_failed_tests == 0) {
+        std::cout << "\033[32mAll " << g_total_tests << " tests passed!\033[0m\n";
+        return 0; // Success
+    } else {
+        std::cout << "\033[31m" << g_failed_tests << " of " << g_total_tests << " tests failed.\033[0m\n";
+        return 1; // Failure
+    }
+}
