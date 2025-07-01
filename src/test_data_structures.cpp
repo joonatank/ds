@@ -9,23 +9,37 @@
 #include "simple_test_framework.hpp"
 
 TEST_CASE(VectorPush) {
-  auto vec1 = Vector<int>();
-  EXPECT_HAS_SIZE(vec1, 0);
-  vec1.push(2);
-  EXPECT_HAS_SIZE(vec1, 1);
-  EXPECT_EQ(vec1.at(0), 2);
-  vec1.push(3);
-  EXPECT_HAS_SIZE(vec1, 2);
-  EXPECT_EQ(vec1.at(1), 3);
-  vec1.push(4);
-  EXPECT_HAS_SIZE(vec1, 3);
-  EXPECT_EQ(vec1.at(2), 4);
-  auto top = vec1.top();
+  auto vec = Vector<int>();
+  EXPECT_HAS_SIZE(vec, 0);
+  vec.push(2);
+  EXPECT_HAS_SIZE(vec, 1);
+  EXPECT_EQ(vec.at(0), 2);
+  vec.push(3);
+  EXPECT_HAS_SIZE(vec, 2);
+  EXPECT_EQ(vec.at(1), 3);
+  vec.push(4);
+  EXPECT_HAS_SIZE(vec, 3);
+  EXPECT_EQ(vec.at(2), 4);
+  auto top = vec.top();
   EXPECT_EQ(top, 4);
-  EXPECT_HAS_CAPACITY(vec1, 4);
-  auto tmp = vec1.pop();
+  EXPECT_HAS_CAPACITY(vec, 4);
+  auto tmp = vec.pop();
   EXPECT_EQ(tmp, top);
-  EXPECT_HAS_CAPACITY(vec1, 4);
+  EXPECT_HAS_CAPACITY(vec, 4);
+}
+
+TEST_CASE(VectorPushResize) {
+  std::random_device r;
+  std::default_random_engine e1(r());
+  std::uniform_int_distribution<size_t> random(100, 5000);
+  const size_t size = random(e1);
+  auto vec = Vector<int>();
+  EXPECT_HAS_SIZE(vec, 0);
+  for (size_t i = 0; i < size; ++i) {
+    vec.push(i);
+  }
+  EXPECT_HAS_SIZE(vec, size);
+  EXPECT_GT(vec.capacity(), size, "capacity is larger than size");
 }
 
 TEST_CASE(VectorRandomAccess) {
@@ -124,6 +138,32 @@ TEST_CASE(VectorUniquePtr) {
   EXPECT_EQ(*v, 2);
 }
 
+TEST_CASE(VectorUniquePtrReserve) {
+  std::vector<int> data = {212, 323, 11, 93, -21};
+  const size_t max_cap = data.size();
+  auto vec = Vector<std::unique_ptr<int>>();
+  vec.reserve(max_cap);
+  EXPECT_HAS_CAPACITY(vec, max_cap);
+  for (auto val: data) {
+    auto ptr = std::unique_ptr<int>(new int(val));
+    vec.push(std::move(ptr));
+  }
+  EXPECT_HAS_CAPACITY(vec, max_cap);
+}
+
+TEST_CASE(VectorUniquePtrPushResize) {
+  // TODO randomize the data (and the size)
+  std::vector<int> data = {212, 323, 11, 93, -21};
+  const size_t max_cap = data.size();
+  auto vec = Vector<std::unique_ptr<int>>();
+  EXPECT_HAS_CAPACITY(vec, 0);
+  for (auto val: data) {
+    auto ptr = std::unique_ptr<int>(new int(val));
+    vec.push(std::move(ptr));
+  }
+  EXPECT_GT(vec.capacity(), max_cap, "capacity is larger than size");
+}
+
 TEST_CASE(VectorMoveConstructor) {
   std::vector<int> data = {212, 323, 11, 93, -21};
   auto vec = Vector<std::unique_ptr<int>>();
@@ -136,7 +176,29 @@ TEST_CASE(VectorMoveConstructor) {
   for (size_t i = 0; i < data.size(); ++i) {
     EXPECT_EQ(*vec[i], data[i]);
   }
-  auto copy = Vector<std::unique_ptr<int>>(std::move(vec));
+  Vector<std::unique_ptr<int>> copy(std::move(vec));
+  // vec was moved
+  EXPECT_HAS_SIZE(vec, 0);
+  EXPECT_HAS_CAPACITY(vec, 0);
+  EXPECT_HAS_SIZE(copy, data.size());
+  for (size_t i = 0; i < data.size(); ++i) {
+    EXPECT_EQ(*copy[i], data[i]);
+  }
+}
+
+TEST_CASE(VectorMoveAssigment) {
+  std::vector<int> data = {212, 323, 11, 93, -21};
+  auto vec = Vector<std::unique_ptr<int>>();
+  vec.reserve(data.size());
+  for (auto val: data) {
+    auto ptr = std::unique_ptr<int>(new int(val));
+    vec.push(std::move(ptr));
+  }
+  EXPECT_HAS_SIZE(vec, data.size());
+  for (size_t i = 0; i < data.size(); ++i) {
+    EXPECT_EQ(*vec[i], data[i]);
+  }
+  auto copy = std::move(vec);
   // vec was moved
   EXPECT_HAS_SIZE(vec, 0);
   EXPECT_HAS_CAPACITY(vec, 0);
@@ -226,7 +288,6 @@ TEST_CASE(RingBufferRollOver) {
 }
 
 // TODO add pointer (and smart pointer) tests for ring buffers
-// requires partial specialization
 
 TEST_CASE(QueueBasic) {
   auto q = Queue<int>();
@@ -316,7 +377,8 @@ TEST_CASE(QueueUniquePtr) {
   EXPECT_TRUE(q.is_empty(), "queue should be empty");
   int val = 4;
   auto p = std::unique_ptr<int>(new int(val));
-  q.push(p);
+  q.push(std::move(p));
+  EXPECT_FALSE(q.is_empty(), "queue should be empty");
   // move
   EXPECT_EQ(p.get(), nullptr);
   // You can't take a const ref to unique_ptr
@@ -324,7 +386,8 @@ TEST_CASE(QueueUniquePtr) {
   EXPECT_EQ(*q.pop(), val);
   EXPECT_TRUE(q.is_empty(), "queue should be empty");
   p = std::unique_ptr<int>(new int(val+1));
-  q.push(p);
+  EXPECT_NE(p.get(), nullptr, "valid unique ptr");
+  q.push(std::move(p));
   EXPECT_FALSE(q.is_empty(), "queue should not be empty");
 }
 
@@ -333,7 +396,7 @@ TEST_CASE(QueueUniquePtrLoop) {
   // force template initiation for the partial specialisation
   for (size_t i = 0; i < 100; ++i) {
     auto p = std::unique_ptr<int>(new int(i));
-    q.push(p);
+    q.push(std::move(p));
     // move
     EXPECT_EQ(p.get(), nullptr);
   }

@@ -19,71 +19,83 @@ public:
   explicit Vector(N size, T const &val)
     : m_capacity(static_cast<size_t>(size))
     , m_size(static_cast<size_t>(size))
-    , m_data(NULL)
+    , m_data(nullptr)
   {
     comp_assert_size_type(size);
-    if (size > (size_t)0) {
-      m_data = new T[size];
+    if (size > 0u) {
+      m_data = allocate_memory(size);
       for (size_t i = 0; i < size; ++i) {
         m_data[i] = val;
       }
     }
   }
+
   template <typename N>
   explicit Vector(N size)
     : m_capacity(static_cast<size_t>(size))
     , m_size(static_cast<size_t>(size))
-    , m_data(NULL)
+    , m_data(nullptr)
   {
     comp_assert_size_type(size);
-    if (size > (size_t)0) {
-      m_data = new T[size];
+    if (size > 0u) {
+      m_data = allocate_memory(size);
     }
   }
+
   explicit Vector()
     : m_capacity(0)
     , m_size(0)
-    , m_data(NULL)
+    , m_data(nullptr)
   {}
 
   /// Copy constructor
   Vector(Vector const &other)
     : m_capacity(other.m_capacity)
-    , m_size(0)
-    , m_data(new T[m_capacity]) {
-    ASSERT(other.m_data != nullptr, "can't copy null Vector", 0);
-    for (size_t i = 0; i < other.m_size; ++i) {
-      push(other.m_data[i]);
+    , m_size(other.m_size)
+    , m_data(nullptr) {
+    if (m_capacity > 0) {
+      m_data = allocate_memory(m_capacity);
+      for (size_t i = 0; i < m_size; ++i) {
+        new (&m_data[i]) T(other.m_data[i]);
+      }
+      ASSERT(m_size == other.m_size, "size of vector broken", 0);
     }
-    ASSERT(m_size == other.m_size, "size of vector broken", 0);
   }
 
   /// Move constructor
-  Vector(Vector &&other)
+  Vector(Vector &&other) noexcept
     : m_capacity(other.m_capacity)
-    , m_size(0)
-    , m_data(new T[m_capacity]) {
-    ASSERT(other.m_data != nullptr, "can't copy null Vector", 0);
-    for (size_t i = 0; i < other.m_size; ++i) {
-      push(std::move(other.m_data[i]));
-    }
-    ASSERT(m_size == other.m_size, "size of vector broken", 0);
-    delete [] other.m_data;
+    , m_size(other.m_size)
+    , m_data(other.m_data) {
     other.m_data = nullptr;
     other.m_size = 0;
     other.m_capacity = 0;
   }
 
-  Vector &operator=(Vector const &other) {
-    ASSERT(other.m_data != nullptr, "can't copy null Vector", 0);
-    m_capacity = other.m_capacity;
-    m_size = other.m_size;
-    delete [] m_data;
-    m_data = new T[m_capacity];
-    for (size_t i = 0; i < other.m_size; ++i) {
-      at(i) = other.m_data[i];
+  Vector &operator=(Vector &&other) {
+    if (this != &other) {
+      // cleanup this object
+      if (m_data) {
+        for (size_t i = 0; i < m_size; ++i) {
+          m_data[i].~T();
+        }
+        operator delete[](m_data);
+      }
+
+      // steal
+      m_capacity = other.m_capacity;
+      m_data = other.m_data;
+      m_size = other.m_size;
     }
-    ASSERT(m_size == other.m_size, "size of vector broken", 0);
+    return *this;
+  }
+
+  Vector &operator=(Vector const &other) {
+    if (this != &other) {
+      Vector tmp(other);
+      *this = std::move(tmp);
+    }
+    return *this;
   }
 
   ~Vector() noexcept;
@@ -116,10 +128,10 @@ public:
   // tail modification
   template<typename... Args>
   void emblace_back(Args&&... val) {
-    if (m_capacity <= m_size+1) {
-      _resize(std::max(CAPACITY_FACTOR*m_capacity, CAPACITY_FLOOR));
+    if (m_capacity < m_size+1) {
+      reallocate_(std::max(CAPACITY_FACTOR*m_capacity, CAPACITY_FLOOR));
     }
-    ASSERT(m_data != NULL, "m_data is NULL", 0);
+    ASSERT(m_data != nullptr, "m_data is nullptr", 0);
     new (&m_data[m_size]) T(std::forward<Args>(val)...);
     m_size++;
   }
@@ -151,7 +163,16 @@ public:
 
 private:
   // impl doesn't modify m_size
-  void _resize(size_t size);
+  void reallocate_(size_t size);
+
+  // allocate raw memory without initialising it
+  // only [0, size) is ever accessable leaving [size, capacity)
+  // unnecessary to initialise
+  // but even the [0, size) range is always overwriten by push
+  // or assigment
+  static T* allocate_memory(size_t size) {
+    return static_cast<T *>(::operator new[](sizeof(T) * size));
+  }
 
   size_t m_capacity;
   size_t m_size;
@@ -170,12 +191,15 @@ std::ostream &operator<<(std::ostream &os, Vector<T> const &vec) {
 
 template <typename T>
 Vector<T>::~Vector() noexcept {
-  delete[] m_data;
+  for (size_t i = 0; i < m_size; ++i) {
+    m_data[i].~T();
+  }
+  operator delete[](m_data);
 }
 
 template <typename T>
 void Vector<T>::resize(size_t size) {
-  _resize(size);
+  reallocate_(size);
   m_size = size;
 }
 template <typename T>
@@ -184,25 +208,29 @@ void Vector<T>::reserve(size_t size) {
   if (size < m_capacity) {
     return;
   }
-  _resize(size);
+  reallocate_(size);
 }
 
+// TODO handle 0 size
 template <typename T>
-void Vector<T>::_resize(size_t capacity) {
+void Vector<T>::reallocate_(size_t capacity) {
   // truncate
   // todo should this be defined elsewhere and only grow here
   // then we can move this to ::reserve instead
   const size_t n_elems = std::min(m_size, capacity);
 
-  m_size = n_elems;
   m_capacity = capacity;
   ASSERT(m_capacity > 0, "Can't allocate a zero sized array.", 0);
-  T *tmp = new T[m_capacity];
-  ASSERT(m_data != NULL || n_elems == 0, "m_data is NULL but we should copy {} elements", n_elems); 
+  T *tmp = allocate_memory(m_capacity);
+  ASSERT(m_data != nullptr || n_elems == 0, "m_data is nullptr but we should copy {} elements", n_elems);
   for (size_t i = 0; i < n_elems; ++i) {
-    tmp[i] = std::move(m_data[i]);
+    new (&tmp[i]) T(std::move(m_data[i]));
   }
-  delete[] m_data;
+  for (size_t i = 0; i < m_size; ++i) {
+    m_data[i].~T();
+  }
+  ::operator delete[](m_data);
+  m_size = n_elems;
   m_data = tmp;
 }
 
@@ -212,7 +240,7 @@ T Vector<T>::pop() {
     throw std::out_of_range("Empty vector");
   }
   m_size--;
-  ASSERT(m_data != NULL, "m_data is NULL", 0); 
+  ASSERT(m_data != nullptr, "m_data is nullptr", 0);
   // NOTE can't return const & if the vector gets dowscaled
   return std::move(m_data[m_size]);
 }
@@ -223,7 +251,7 @@ T & Vector<T>::at(size_t index) {
     // TODO add sizes
     throw std::out_of_range("Vector too small");
   }
-  ASSERT(m_data != NULL, "m_data is NULL", 0); 
+  ASSERT(m_data != nullptr, "m_data is nullptr", 0);
   return m_data[index];
 }
 
@@ -233,6 +261,6 @@ T const & Vector<T>::at(size_t index) const {
     // TODO add sizes
     throw std::out_of_range("Vector too small");
   }
-  ASSERT(m_data != NULL, "m_data is NULL", 0); 
+  ASSERT(m_data != nullptr, "m_data is nullptr", 0);
   return m_data[index];
 }
