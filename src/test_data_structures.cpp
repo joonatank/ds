@@ -1,5 +1,6 @@
-#include <cstdlib>
 #include <memory>
+#include <random>
+#include <ranges>
 #include <stdexcept>
 #include "macros.hpp"
 #include "vector.hpp"
@@ -28,7 +29,10 @@ TEST_CASE(VectorPush) {
 }
 
 TEST_CASE(VectorRandomAccess) {
-  const size_t size = rand() % 1000;
+  std::random_device r;
+  std::default_random_engine e1(r());
+  std::uniform_int_distribution<size_t> random(100, 5000);
+  const size_t size = random(e1);
   auto v2 = Vector<int>(size, 10);
   for (size_t i = 0; i < size; ++i) {
     EXPECT_EQ(v2.at(i), 10);
@@ -36,8 +40,7 @@ TEST_CASE(VectorRandomAccess) {
   }
 }
 
-TEST_CASE(VectorReserveAccess) {
-  std::cout << "Reserve tests." << std::endl;
+TEST_CASE(VectorReserve) {
   auto v3 = Vector<int>();
   EXPECT_HAS_CAPACITY(v3, 0);
   EXPECT_HAS_SIZE(v3, 0);
@@ -47,8 +50,9 @@ TEST_CASE(VectorReserveAccess) {
   v3.reserve(321);
   EXPECT_HAS_CAPACITY(v3, 321);
   EXPECT_HAS_SIZE(v3, 0);
+}
 
-  std::cout << "Reserve should not clip data" << std::endl;
+TEST_CASE(VectorReserveShouldNotClip) {
   auto v4 = Vector<int>(8u, 11);
   EXPECT_HAS_SIZE(v4, 8);
   EXPECT_EQ(v4.top(), 11);
@@ -58,18 +62,88 @@ TEST_CASE(VectorReserveAccess) {
 }
 
 TEST_CASE(VectorRuntimeErrors) {
-  std::cout << "Running error tests." << std::endl;
   auto v5 = Vector<int>();
-  ASSERT_SHOULD_THROW([&](){ v5.at(4); }, std::range_error);
-  ASSERT_SHOULD_THROW([&](){ v5.pop(); }, std::range_error);
-  ASSERT_SHOULD_THROW([&](){ v5.at(0); }, std::range_error);
+  // TODO replace with expect and don't terminate on failures
+  ASSERT_SHOULD_THROW([&](){ v5.at(4); }, std::out_of_range);
+  ASSERT_SHOULD_THROW([&](){ v5.pop(); }, std::out_of_range);
+  ASSERT_SHOULD_THROW([&](){ v5.at(0); }, std::out_of_range);
   v5.push(4);
   v5.push(12121);
-  ASSERT_SHOULD_THROW([&](){ v5.at(3); }, std::range_error);
-  ASSERT_SHOULD_THROW([&](){ v5[3]; }, std::range_error);
+  ASSERT_SHOULD_THROW([&](){ v5.at(3); }, std::out_of_range);
+  ASSERT_SHOULD_THROW([&](){ v5[3]; }, std::out_of_range);
   v5.pop();
   v5.pop();
-  ASSERT_SHOULD_THROW([&](){ v5.pop(); }, std::range_error);
+  ASSERT_SHOULD_THROW([&](){ v5.pop(); }, std::out_of_range);
+}
+
+TEST_CASE(VectorCopy) {
+  std::vector<int> data = {212, 323, 11, 93, -21};
+  auto vec = Vector<int>();
+  vec.reserve(data.size());
+  for (auto val: data) {
+    vec.push(val);
+  }
+  EXPECT_HAS_SIZE(vec, data.size());
+  auto copy = Vector<int>(vec);
+  EXPECT_HAS_SIZE(vec, data.size());
+  for (size_t i = 0; i < data.size(); ++i) {
+    EXPECT_EQ(vec[i], data[i]);
+  }
+  EXPECT_HAS_SIZE(copy, data.size());
+  for (size_t i = 0; i < data.size(); ++i) {
+    EXPECT_EQ(copy[i], data[i]);
+  }
+}
+
+TEST_CASE(VectorAssigment) {
+  std::vector<int> data = {212, 323, 11, 93, -21};
+  auto vec = Vector<int>();
+  vec.reserve(data.size());
+  for (auto val: data) {
+    vec.push(val);
+  }
+  EXPECT_HAS_SIZE(vec, data.size());
+  for (size_t i = 0; i < data.size(); ++i) {
+    EXPECT_EQ(vec.at(i), data.at(i));
+  }
+  auto copy = vec;
+  EXPECT_HAS_SIZE(copy, data.size());
+  for (size_t i = 0; i < data.size(); ++i) {
+    EXPECT_EQ(copy[i], data[i]);
+  }
+}
+
+TEST_CASE(VectorUniquePtr) {
+  auto vec1 = Vector<std::unique_ptr<int>>();
+  auto val = std::unique_ptr<int>(new int(2));
+  vec1.push(std::move(val));
+  EXPECT_EQ(val.get(), nullptr);
+  EXPECT_HAS_SIZE(vec1, 1);
+  auto v = vec1.pop();
+  EXPECT_HAS_SIZE(vec1, 0);
+  EXPECT_EQ(*v, 2);
+}
+
+TEST_CASE(VectorMoveConstructor) {
+  std::vector<int> data = {212, 323, 11, 93, -21};
+  auto vec = Vector<std::unique_ptr<int>>();
+  vec.reserve(data.size());
+  for (auto val: data) {
+    auto ptr = std::unique_ptr<int>(new int(val));
+    vec.push(std::move(ptr));
+  }
+  EXPECT_HAS_SIZE(vec, data.size());
+  for (size_t i = 0; i < data.size(); ++i) {
+    EXPECT_EQ(*vec[i], data[i]);
+  }
+  auto copy = Vector<std::unique_ptr<int>>(std::move(vec));
+  // vec was moved
+  EXPECT_HAS_SIZE(vec, 0);
+  EXPECT_HAS_CAPACITY(vec, 0);
+  EXPECT_HAS_SIZE(copy, data.size());
+  for (size_t i = 0; i < data.size(); ++i) {
+    EXPECT_EQ(*copy[i], data[i]);
+  }
 }
 
 TEST_CASE(VectorDestructor) {
@@ -165,6 +239,62 @@ TEST_CASE(QueueBasic) {
   EXPECT_EQ(q.pop(), 4);
   EXPECT_HAS_SIZE(q, 0);
   EXPECT_TRUE(q.is_empty(), "Queue is empty");
+}
+
+TEST_CASE(QueueLoop) {
+  auto q = Queue<int>();
+  for (size_t i = 0; i < 100; ++i) {
+    q.push(i);
+  }
+  EXPECT_FALSE(q.is_empty(), "queue should not be empty");
+  for (int i = 0; i < 100; ++i) {
+    auto val = q.pop();
+    EXPECT_EQ(val, i);
+  }
+  EXPECT_TRUE(q.is_empty(), "queue should be empty");
+}
+
+TEST_CASE(QueueLoopAccessPattern) {
+  std::random_device r;
+  std::default_random_engine e1(r());
+  std::uniform_int_distribution<size_t> random(200, 500);
+  const size_t N_STEPS = random(e1);
+  std::cout << "Running loop tests for max size: " << N_STEPS << std::endl;
+
+  using std::ranges::views::transform;
+  // could be writen simpler with C++23
+  // auto data = views::iota(1) | take(N_STEPS) | transform(...)  | to
+  auto view = std::vector<size_t>(N_STEPS)
+    | transform([&random, &e1](size_t) { return random(e1); });
+  std::vector<size_t> data(view.begin(), view.end());
+
+  size_t push_length = 0;
+  auto q = Queue<size_t>();
+  for (; push_length < N_STEPS-100; ++push_length) {
+    ASSERT(push_length < data.size(), "incorrect data {} length with index {}", data.size(), push_length);
+    q.push(data[push_length]);
+  }
+  EXPECT_FALSE(q.is_empty(), "queue should not be empty");
+  size_t pop_length = 0;
+  for (; pop_length  < 50; ++pop_length) {
+    ASSERT(pop_length < data.size(), "incorrect data {} length with index {}", data.size(), pop_length);
+    auto val = q.pop();
+    auto expect = data.at(pop_length);
+    EXPECT_EQ(val, expect);
+  }
+  EXPECT_FALSE(q.is_empty(), "queue should not be empty");
+  for (; push_length < N_STEPS; ++push_length) {
+    ASSERT(push_length < data.size(), "incorrect data {} length with index {}", data.size(), push_length);
+    q.push(data[push_length]);
+  }
+  EXPECT_FALSE(q.is_empty(), "queue should not be empty");
+  for (; pop_length < data.size(); ++pop_length) {
+    ASSERT(pop_length < data.size(), "incorrect data {} length with index {}", data.size(), pop_length);
+    auto val = q.pop();
+    auto expected = data.at(pop_length);
+    EXPECT_EQ(val, expected);
+  }
+  EXPECT_TRUE(q.is_empty(), "queue should be empty");
 }
 
 TEST_CASE(QueueEmpty) {

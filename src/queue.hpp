@@ -1,4 +1,5 @@
 #include "macros.hpp"
+#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <stdexcept>
@@ -68,7 +69,7 @@ public:
     if (!m_head) {
       throw std::range_error("No head");
     }
-    return m_head->m_value;
+    return m_head.load()->m_value;
   }
 
   // expensive has to travers the whole list
@@ -84,8 +85,8 @@ public:
   }
 
 private:
-  Node<T> *m_head;
-  Node<T> *m_tail;
+  std::atomic<Node<T> *>m_head;
+  std::atomic<Node<T> *>m_tail;
 };
 
 template<typename T>
@@ -186,13 +187,15 @@ private:
 template<typename T>
 void Queue<T>::push(T const &val) {
   auto node = new Node(val);
-  if (m_tail == nullptr) {
-    m_head = node;
-    m_tail = node;
+  auto tmp = m_tail.load();
+  if (tmp == nullptr) {
+    m_head.store(node);
+    m_tail.store(node);
   } else {
-    ASSERT(m_tail->m_next == nullptr, "list tail next should be null", 0);
-    m_tail->m_next = node;
-    m_tail = node;
+    ASSERT(tmp->m_next == nullptr, "list tail next should be null", 0);
+    tmp->m_next = node;
+    // swap
+    m_tail.store(node);
   }
 }
 
@@ -201,24 +204,27 @@ T Queue<T>::pop() {
   if (!m_head) {
     throw std::range_error("No head");
   }
-  auto tmp = m_head;
+  // TODO this should be CAS
+  auto tmp = m_head.load();
   auto val = tmp->m_value;
-  m_head = m_head->m_next;
   // unlink tail since head == tail
-  if (m_head == nullptr) {
-    m_tail = nullptr;
+  // unlink tail before store
+  // because otherwise push can access incorrect tail
+  if (tmp == nullptr) {
+    m_tail.store(nullptr);
   }
+  m_head.store(tmp->m_next);
   delete tmp;
   return val;
 }
 
 template<typename T>
 size_t Queue<T>::size() const {
-  auto elem = m_head;
+  auto elem = m_head.load();
   int counter = 0;
   while (elem) {
     counter++;
-    elem = m_head->m_next;
+    elem = elem->m_next;
   }
   return counter;
 }

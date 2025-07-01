@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <cstddef>
+#include <utility>
 #include "macros.hpp"
 
 // allocation scaling factor
@@ -12,11 +13,6 @@ const size_t CAPACITY_FLOOR = 1;
 
 template<typename T>
 class Vector {
-  // don't use defaults
-  // TODO implement
-  Vector(Vector const &other);
-  Vector &operator=(Vector const &other);
-
 public:
   // explicit 'cause we have not designed for type coercion
   template <typename N>
@@ -50,6 +46,46 @@ public:
     , m_data(NULL)
   {}
 
+  /// Copy constructor
+  Vector(Vector const &other)
+    : m_capacity(other.m_capacity)
+    , m_size(0)
+    , m_data(new T[m_capacity]) {
+    ASSERT(other.m_data != nullptr, "can't copy null Vector", 0);
+    for (size_t i = 0; i < other.m_size; ++i) {
+      push(other.m_data[i]);
+    }
+    ASSERT(m_size == other.m_size, "size of vector broken", 0);
+  }
+
+  /// Move constructor
+  Vector(Vector &&other)
+    : m_capacity(other.m_capacity)
+    , m_size(0)
+    , m_data(new T[m_capacity]) {
+    ASSERT(other.m_data != nullptr, "can't copy null Vector", 0);
+    for (size_t i = 0; i < other.m_size; ++i) {
+      push(std::move(other.m_data[i]));
+    }
+    ASSERT(m_size == other.m_size, "size of vector broken", 0);
+    delete [] other.m_data;
+    other.m_data = nullptr;
+    other.m_size = 0;
+    other.m_capacity = 0;
+  }
+
+  Vector &operator=(Vector const &other) {
+    ASSERT(other.m_data != nullptr, "can't copy null Vector", 0);
+    m_capacity = other.m_capacity;
+    m_size = other.m_size;
+    delete [] m_data;
+    m_data = new T[m_capacity];
+    for (size_t i = 0; i < other.m_size; ++i) {
+      at(i) = other.m_data[i];
+    }
+    ASSERT(m_size == other.m_size, "size of vector broken", 0);
+  }
+
   ~Vector() noexcept;
 
   size_t size() const {
@@ -78,7 +114,23 @@ public:
   void reserve(size_t new_capacity);
 
   // tail modification
-  void push(T const &val);
+  template<typename... Args>
+  void emblace_back(Args&&... val) {
+    if (m_capacity <= m_size+1) {
+      _resize(std::max(CAPACITY_FACTOR*m_capacity, CAPACITY_FLOOR));
+    }
+    ASSERT(m_data != NULL, "m_data is NULL", 0);
+    new (&m_data[m_size]) T(std::forward<Args>(val)...);
+    m_size++;
+  }
+
+  void push(const T& val) {
+    emblace_back(val);
+  }
+  void push(T&& val) {
+    emblace_back(std::move(val));
+  }
+
   T pop();
 
   // no push front, it's a bad idea. users should have to explicitly write it out
@@ -95,7 +147,6 @@ public:
   }
 
   T &at(size_t index);
-
   T const& at(size_t index) const;
 
 private:
@@ -107,6 +158,15 @@ private:
   T* m_data;
 };
 
+template<typename T>
+std::ostream &operator<<(std::ostream &os, Vector<T> const &vec) {
+  os << "(";
+  for (size_t i = 0; i < vec.size()-1; ++i) {
+    os << vec.at(i) << ", ";
+  }
+  os << vec.at(vec.size()-1) << ")";
+  return os;
+}
 
 template <typename T>
 Vector<T>::~Vector() noexcept {
@@ -140,40 +200,28 @@ void Vector<T>::_resize(size_t capacity) {
   T *tmp = new T[m_capacity];
   ASSERT(m_data != NULL || n_elems == 0, "m_data is NULL but we should copy {} elements", n_elems); 
   for (size_t i = 0; i < n_elems; ++i) {
-    tmp[i] = m_data[i];
+    tmp[i] = std::move(m_data[i]);
   }
   delete[] m_data;
   m_data = tmp;
 }
 
 template <typename T>
-void Vector<T>::push(T const &val) {
-  if (m_capacity <= m_size+1) {
-    _resize(std::max(CAPACITY_FACTOR*m_capacity, CAPACITY_FLOOR));
-  }
-  ASSERT(m_data != NULL, "m_data is NULL", 0); 
-  m_data[m_size] = val;
-  m_size++;
-}
-
-template <typename T>
 T Vector<T>::pop() {
   if (m_size == 0) {
-    throw std::range_error("Empty vector");
+    throw std::out_of_range("Empty vector");
   }
   m_size--;
   ASSERT(m_data != NULL, "m_data is NULL", 0); 
   // NOTE can't return const & if the vector gets dowscaled
-  T tmp = m_data[m_size];
-
-  return tmp;
+  return std::move(m_data[m_size]);
 }
 
 template <typename T>
 T & Vector<T>::at(size_t index) {
   if (index >= m_size) {
     // TODO add sizes
-    throw std::range_error("Vector too small");
+    throw std::out_of_range("Vector too small");
   }
   ASSERT(m_data != NULL, "m_data is NULL", 0); 
   return m_data[index];
@@ -183,7 +231,7 @@ template <typename T>
 T const & Vector<T>::at(size_t index) const {
   if (index >= m_size) {
     // TODO add sizes
-    throw std::range_error("Vector too small");
+    throw std::out_of_range("Vector too small");
   }
   ASSERT(m_data != NULL, "m_data is NULL", 0); 
   return m_data[index];

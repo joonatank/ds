@@ -59,7 +59,7 @@ struct TestRegister {
    do { \
       auto e = (expected); \
       auto a = (actual); \
-      SIMPLE_TEST_COMMON_ASSERT(e == a, (std::cerr << " -> Expected: " << e << ", Actual: " << a) << message) ;\
+      SIMPLE_TEST_COMMON_ASSERT(e == a, (std::cerr << " -> Expected: " << e << ", Actual: " << a) << " -> " << message) ;\
     } while (0)
 
 #define EXPECT_NE(val1, val2, message) \
@@ -77,10 +77,10 @@ struct TestRegister {
     } while (0)
 
 #define EXPECT_HAS_SIZE(vec, length) \
-  EXPECT_EQ(vec.size(), (size_t)length)
+  EXPECT_EQ_MSG(vec.size(), (size_t)length, "size of a container")
 
 #define EXPECT_HAS_CAPACITY(vec, cap) \
-  EXPECT_EQ(vec.capacity(), (size_t)cap)
+  EXPECT_EQ_MSG(vec.capacity(), (size_t)cap, "capacity of a container")
 
 // --- Main Test Runner ---
 int run_all_tests() {
