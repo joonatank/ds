@@ -8,14 +8,17 @@
 TEST_CASE(QueueBasic) {
   auto q = Queue<int>();
   EXPECT_HAS_SIZE(q, 0);
-  EXPECT_TRUE(q.is_empty(), "Queue is empty");
+  EXPECT_TRUE(q.is_empty(), "Queue should be empty");
   q.push(4);
   EXPECT_HAS_SIZE(q, 1);
-  EXPECT_FALSE(q.is_empty(), "Queue is empty");
+  EXPECT_FALSE(q.is_empty(), "Queue should not be empty");
   EXPECT_EQ(q.head(), 4);
   EXPECT_EQ(q.pop(), 4);
   EXPECT_HAS_SIZE(q, 0);
-  EXPECT_TRUE(q.is_empty(), "Queue is empty");
+  EXPECT_TRUE(q.is_empty(), "Queue should be empty");
+  q.push(4);
+  EXPECT_HAS_SIZE(q, 1);
+  EXPECT_FALSE(q.is_empty(), "Queue should not be empty");
 }
 
 TEST_CASE(QueueLoop) {
@@ -75,13 +78,20 @@ TEST_CASE(QueueLoopAccessPattern) {
 }
 
 TEST_CASE(QueueEmpty) {
-  // TODO add empty throw checks
+  auto queue = Queue<int>();
+  EXPECT_SHOULD_THROW([&](){ queue.pop(); }, std::out_of_range);
+  queue.push(3);
+  queue.push(4);
+  queue.pop();
+  queue.pop();
+  EXPECT_SHOULD_THROW([&](){ queue.pop(); }, std::out_of_range);
 }
 
 TEST_CASE(QueuePointers) {
   auto q = Queue<int *>();
   int val = 4;
   q.push(&val);
+  EXPECT_EQ(q.head(), &val);
   EXPECT_EQ(*q.head(), val);
   EXPECT_EQ(*q.pop(), val);
 }
@@ -105,6 +115,7 @@ TEST_CASE(QueueUniquePtr) {
   EXPECT_NE(p.get(), nullptr, "valid unique ptr");
   q.push(std::move(p));
   EXPECT_FALSE(q.is_empty(), "queue should not be empty");
+  EXPECT_HAS_SIZE(q, 1);
 }
 
 TEST_CASE(QueueUniquePtrLoop) {
@@ -123,5 +134,3 @@ TEST_CASE(QueueUniquePtrLoop) {
     EXPECT_EQ(*val.get(), (int)i);
   }
 }
-
-

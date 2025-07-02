@@ -55,3 +55,17 @@ void comp_assert_size_type(N) {
   // the alternative is to check >= 0
   static_assert(std::is_unsigned_v<N>, "only accepts unsigned integral types.");
 }
+
+#ifdef FORCE_NON_ATOMIC_TEST
+    #define ATOMIC_TYPE(T) T
+    #define ATOMIC_LOAD(var) (var)
+    #define ATOMIC_STORE(var, val) (var = val)
+    #define ATOMIC_CAS(var, expected, desired) \
+        ({ bool success = (var == *(expected)); if (success) var = desired; success; })
+#else
+    #define ATOMIC_TYPE(T) std::atomic<T>
+    #define ATOMIC_LOAD(var) (var.load(std::memory_order_acquire))
+    #define ATOMIC_STORE(var, val) (var.store(val, std::memory_order_release))
+    #define ATOMIC_CAS(var, expected, desired) \
+        (var.compare_exchange_weak(expected, desired, std::memory_order_release, std::memory_order_acquire))
+#endif
