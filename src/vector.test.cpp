@@ -72,17 +72,16 @@ TEST_CASE(VectorReserveShouldNotClip) {
 
 TEST_CASE(VectorRuntimeErrors) {
   auto v5 = Vector<int>();
-  // TODO replace with expect and don't terminate on failures
-  ASSERT_SHOULD_THROW([&](){ v5.at(4); }, std::out_of_range);
-  ASSERT_SHOULD_THROW([&](){ v5.pop(); }, std::out_of_range);
-  ASSERT_SHOULD_THROW([&](){ v5.at(0); }, std::out_of_range);
+  EXPECT_SHOULD_THROW([&](){ v5.at(4); }, std::out_of_range);
+  EXPECT_SHOULD_THROW([&](){ v5.pop(); }, std::out_of_range);
+  EXPECT_SHOULD_THROW([&](){ v5.at(0); }, std::out_of_range);
   v5.push(4);
   v5.push(12121);
-  ASSERT_SHOULD_THROW([&](){ v5.at(3); }, std::out_of_range);
-  ASSERT_SHOULD_THROW([&](){ v5[3]; }, std::out_of_range);
+  EXPECT_SHOULD_THROW([&](){ v5.at(3); }, std::out_of_range);
+  EXPECT_SHOULD_THROW([&](){ v5[3]; }, std::out_of_range);
   v5.pop();
   v5.pop();
-  ASSERT_SHOULD_THROW([&](){ v5.pop(); }, std::out_of_range);
+  EXPECT_SHOULD_THROW([&](){ v5.pop(); }, std::out_of_range);
 }
 
 TEST_CASE(VectorCopy) {
@@ -212,5 +211,3 @@ TEST_CASE(VectorDestructor) {
   // TODO add tests for T* and T&
   // understand and document the behaviour
 }
-
-

@@ -22,6 +22,10 @@ struct TestRegister {
     }
 };
 
+#define COLOR_RED "\033[31m"
+#define COLOR_NEUTRAL "\033[0m"
+#define FAIL_TAG COLOR_RED"FAIL" COLOR_NEUTRAL ": "
+
 // Macro to define a test case function and automatically register it.
 // This uses a static object whose constructor adds the test function to our list.
 // TODO allow spaces in names
@@ -38,7 +42,7 @@ struct TestRegister {
         g_total_tests++; \
         if (!(condition)) { \
             g_failed_tests++; \
-            std::cerr << "\033[31mFAIL\033[0m: " << __FILE__ << ":" << __LINE__ << " (" << __func__ << ") - Condition failed: " #condition; \
+            std::cerr << FAIL_TAG << __FILE__ << ":" << __LINE__ << " (" << __func__ << ") - Condition failed: " #condition; \
             msg_stream; /* This inserts the custom message part */ \
             std::cerr << std::endl; \
         } \
@@ -82,12 +86,34 @@ struct TestRegister {
 #define EXPECT_HAS_CAPACITY(vec, cap) \
   EXPECT_EQ_MSG(vec.capacity(), (size_t)cap, "capacity of a container")
 
+#define EXPECT_SHOULD_THROW(fn, error_type) \
+  do { \
+    try { \
+      fn(); \
+    } catch (error_type const &) { \
+      break; \
+    } catch (std::exception &e) { \
+      SIMPLE_TEST_COMMON_ASSERT(false, (std::cerr << " -> Expected function to throw -> it threw a different std::exception -> " << e.what())); \
+      break; \
+    } catch (...) { \
+      SIMPLE_TEST_COMMON_ASSERT(false, (std::cerr << " -> Expected function to throw -> it threw unknown exception"));\
+      break; \
+    } \
+      SIMPLE_TEST_COMMON_ASSERT(false, (std::cerr << " -> Expected function to throw -> it did not")); \
+  } while(0)
+
 // --- Main Test Runner ---
 int run_all_tests() {
     std::cout << "--- Starting Custom Unit Tests ---\n";
 
     for (const auto& test_case : g_test_cases) {
+      try {
         test_case();
+      } catch (std::exception &e) {
+        std::cout << FAIL_TAG << COLOR_RED << "Test case threw unexpectedly -> " << e.what() << COLOR_NEUTRAL << std::endl;
+      } catch (...) {
+        std::cout << FAIL_TAG << COLOR_RED << "Test case threw unexpectedly" << COLOR_NEUTRAL << std::endl;
+      }
     }
 
     std::cout << "\n--- Test Summary ---\n";
@@ -95,7 +121,7 @@ int run_all_tests() {
         std::cout << "\033[32mAll " << g_total_tests << " tests passed!\033[0m\n";
         return 0; // Success
     } else {
-        std::cout << "\033[31m" << g_failed_tests << " of " << g_total_tests << " tests failed.\033[0m\n";
+        std::cout << COLOR_RED << g_failed_tests << " of " << g_total_tests << " tests failed." << COLOR_NEUTRAL << std::endl;
         return 1; // Failure
     }
 }
