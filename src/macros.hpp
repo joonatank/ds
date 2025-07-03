@@ -5,6 +5,7 @@
 #include <iostream>
 #include <format>
 #include <type_traits>
+#include <atomic>
 
 /// Always on assert
 /// terminate on fail: the world state is incorrect
@@ -59,12 +60,14 @@ void comp_assert_size_type(N) {
 #ifdef FORCE_NON_ATOMIC_TEST
     #define ATOMIC_TYPE(T) T
     #define ATOMIC_LOAD(var) (var)
+    #define ATOMIC_LOAD_RELAX(var) (var)
     #define ATOMIC_STORE(var, val) (var = val)
     #define ATOMIC_CAS(var, expected, desired) \
         ({ bool success = (var == *(expected)); if (success) var = desired; success; })
 #else
     #define ATOMIC_TYPE(T) std::atomic<T>
     #define ATOMIC_LOAD(var) (var.load(std::memory_order_acquire))
+    #define ATOMIC_LOAD_RELAX(var) (var.load(std::memory_order_relaxed))
     #define ATOMIC_STORE(var, val) (var.store(val, std::memory_order_release))
     #define ATOMIC_CAS(var, expected, desired) \
         (var.compare_exchange_weak(expected, desired, std::memory_order_release, std::memory_order_acquire))

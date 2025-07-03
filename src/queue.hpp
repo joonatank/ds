@@ -1,7 +1,8 @@
-#include "macros.hpp"
-#include <atomic>
+#pragma once
+
 #include <cstddef>
 #include <stdexcept>
+#include "macros.hpp"
 
 namespace {
   template<typename T>
@@ -66,19 +67,15 @@ public:
     if (!m_head) {
       throw std::out_of_range("No head");
     }
-    // TODO this should be CAS
-    auto tmp = ATOMIC_LOAD(m_head);
-    auto val = std::move(tmp->m_value);
-    // unlink tail since head == tail
-    // unlink tail before store
-    // because otherwise push can access incorrect tail
-    if (tmp == nullptr) {
+    auto head = ATOMIC_LOAD(m_head);
+    auto val = std::move(head->m_value);
+    auto next = head->m_next;
+    if (next == nullptr) {
       ATOMIC_STORE(m_tail, nullptr);
     }
-    ATOMIC_STORE(m_head, tmp->m_next);
-    delete tmp;
+    ATOMIC_STORE(m_head, next);
+    delete head;
     return std::move(val);
-
   }
 
   // don't allow mutable refs without popping even though 

@@ -1,0 +1,54 @@
+TODO
+
+- add smart_ptr versions of tests
+- remove the use of regular pointers (and partial specializations)
+- add cache line test (basic, no templated structures)
+- add false cache sharing test
+  - performance test (separate cpp file and compiling -O2)
+  - two versions: with / without padding
+  - an atomic var that is accessed by multiple threads using CAS
+  - without padding
+
+// TODO create a linked list
+// - spawn two threads (reader / writer pair)
+// - allocate memory on one thread
+// - pass to the other
+// - deallocate there
+// 1. no atomics / CAS -> should break
+// 2. atomics / CAS -> should not break
+// then add multiple writers
+// finally multiple readers
+// MPMC would be the general case for work stealing algo
+// - using dynamic linked list makes the code easier
+
+// TODO test the ring buffer version (it's easier for now)
+// -> add the concept guards
+// -> move this into other file
+//  -> this for pointer version, other for regular
+// -> add pointer version here (or alternatively add test cases for both)
+// -> fix the queue version
+// -> add Read / Write buffer type that splits a channel
+//
+// (later we can add CAS protections to the head / tail to make it into MPMC)
+//
+// never allow copy of the channel (head / tail should be copied / moved to threads instead)
+// -> allowing move for the channel is problematic
+//   -> because it allows moving the whole channel to another thread
+//   or to another scope / object that gets deleted
+//   there is no mechanic to stop this in c++ (e.g. borrow checker)
+//   e.g.
+//   1st thread:
+//     - split a channel
+//     - hold the write handle
+//   !!! move a channel to another thread
+//   2nd thread
+//     - finishes
+//     - deletes the channel (goes out of scope)
+//   1st thread:
+//     - writes to the buffer handle
+//     - seg fault because of dangling handle
+//   -> Technically we probably have to ref count the channel anyway at least for MPMC
+//      or can we assume that all handles go out of scope (are joined) before the channel
+//      is destroyed? because atomic ref counting is another problem
+
+
