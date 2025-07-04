@@ -47,7 +47,7 @@ class HazardPointerManager {
 private:
   // Max number of hazard pointers any single thread can concurrently hold.
   // E.g., for a lock-free queue, a thread might need to guard 'head' and 'tail'.
-  static constexpr size_t MAX_HAZARD_PTS_PER_THREAD = 4;
+  static constexpr size_t MAX_HAZARD_PTS_PER_THREAD = 16;
 
   // Maximum number of threads that can use hazard pointers simultaneously.
   // In a real application, this might be dynamic or based on std::thread::hardware_concurrency().
