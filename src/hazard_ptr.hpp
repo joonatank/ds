@@ -1,58 +1,74 @@
 #pragma once
 
+#include <map>
 #include <mutex> // For the retired list, can be made lock-free too, but adds complexity
 #include <algorithm> // For std::find
-#include <stdexcept>
+#include <thread>
 #include <vector>
 #include <atomic>
+#include "macros.hpp"
+
+template<typename T>
+class Array {
+  Array &operator=(Array const &other) = delete;
+  Array(Array const &other) = delete;
+public:
+  Array(): m_data(nullptr) {}
+  explicit Array(size_t size): m_data(new T[size]) {}
+  ~Array() {
+    delete [] m_data;
+  }
+
+  Array(Array &&other): m_data(other.m_data) {
+    other.m_data = nullptr;
+  }
+  Array &operator=(Array &&other) {
+    m_data = other.m_data;
+    other.m_data = nullptr;
+    return *this;
+  }
+
+  T &operator[](size_t index) {
+    return m_data[index];
+  }
+
+  T const &operator[](size_t index) const {
+    return m_data[index];
+  }
+private:
+  T *m_data;
+};
 
 // --- 1. Hazard Pointer Manager ---
 // This class manages the global pool of hazard pointers and the retired list.
 // TODO turn into a template so we can call the correct destructors
 template<typename T>
 class HazardPointerManager {
-public:
+private:
   // Max number of hazard pointers any single thread can concurrently hold.
   // E.g., for a lock-free queue, a thread might need to guard 'head' and 'tail'.
   // TODO our queue has issues so we need to have this at 300 instead of 2 or 4
   // otherwise it crashes (too early delete)
-  static constexpr int MAX_HAZARD_PTS_PER_THREAD = 300;
+  static constexpr size_t MAX_HAZARD_PTS_PER_THREAD = 4;
 
   // Maximum number of threads that can use hazard pointers simultaneously.
   // In a real application, this might be dynamic or based on std::thread::hardware_concurrency().
-  static constexpr int MAX_THREADS = 16; 
+  static constexpr size_t MAX_THREADS = 16;
 
   // Threshold for retired list size to trigger a scan.
-  static constexpr int RETIRED_THRESHOLD = 2 * MAX_THREADS * MAX_HAZARD_PTS_PER_THREAD; 
+  static constexpr size_t RETIRED_THRESHOLD = 2 * MAX_THREADS * MAX_HAZARD_PTS_PER_THREAD;
 
-  // Global array of hazard pointers. Each entry is for one thread's slot.
-  // We use void* because it can point to any type.
-  std::atomic<T *> hazard_pointers[MAX_THREADS * MAX_HAZARD_PTS_PER_THREAD];
+  std::map<std::thread::id, Array<std::atomic<T *>>> hazard_pointers;
 
   // Global retired list. Pointers here are candidates for deletion.
   std::vector<T *> retired_list;
   std::mutex retired_mutex; // Protects access to retired_list
 
-private:
-  // We need to keep track of which thread owns which hazard pointer slots.
-  // A simple approach is to assign a unique ID to each thread upon first use.
-  // More robust solutions use a free list of HP slots or a hash map.
-  // For simplicity, we'll use a thread_local index.
-  inline thread_local static int thread_hp_idx_start = -1;
   inline thread_local static bool is_thread_initialized = false; // Tracks if thread_local cleanup is registered
 
-  // For simplicity, we'll assign thread IDs sequentially.
-  // In a production system, you'd want a more robust thread ID manager or
-  // a mechanism to reuse slots from exited threads.
-  std::atomic<int> next_thread_id = 0;
   std::mutex thread_id_mutex; // Protects next_thread_id assignment
 
-  // Private constructor for singleton pattern
-  HazardPointerManager() {
-    for (int i = 0; i < MAX_THREADS * MAX_HAZARD_PTS_PER_THREAD; ++i) {
-      hazard_pointers[i].store(nullptr, std::memory_order_relaxed);
-    }
-  }
+  HazardPointerManager() {}
 
 public:
   // Get the singleton instance
@@ -63,14 +79,15 @@ public:
 
   // Get a specific hazard pointer slot for the current thread.
   // 'idx_in_thread' is 0 for the first HP, 1 for the second, etc.
-  std::atomic<T *> *get_hp_slot(int idx_in_thread) {
-    if (thread_hp_idx_start == -1) {
-      std::lock_guard<std::mutex> lock(thread_id_mutex);
-      thread_hp_idx_start = next_thread_id.fetch_add(1) * MAX_HAZARD_PTS_PER_THREAD;
-      if (thread_hp_idx_start >= MAX_THREADS * MAX_HAZARD_PTS_PER_THREAD) {
-        // This indicates we've exceeded MAX_THREADS. Handle appropriately.
-        // For this example, we'll just throw.
-        throw std::runtime_error("Exceeded maximum number of threads using Hazard Pointers.");
+  std::atomic<T *> *get_hp_slot(std::thread::id idx_in_thread, size_t index) {
+    std::thread::id this_id = std::this_thread::get_id();
+    std::lock_guard<std::mutex> lock(thread_id_mutex);
+    if (!hazard_pointers.contains(this_id)) {
+      // initialise for this thread
+      ASSERT(!is_thread_initialized, "Hazard pointers and initialise are out of sync", 0);
+      hazard_pointers.insert_or_assign(this_id, Array<std::atomic<T *>>(MAX_HAZARD_PTS_PER_THREAD));
+      for (size_t j = 0; j < MAX_HAZARD_PTS_PER_THREAD; ++j) {
+        hazard_pointers[this_id][j].store(nullptr, std::memory_order_relaxed);
       }
       // Register thread_local destructor to clear HPs on thread exit
       if (!is_thread_initialized) {
@@ -85,15 +102,15 @@ public:
         static thread_local ThreadLocalDestructor dtor;
       }
     }
-    return &hazard_pointers[thread_hp_idx_start + idx_in_thread];
+    return &(hazard_pointers[idx_in_thread][index]);
   }
 
   // Clear all hazard pointers for the current thread.
   void clear_current_thread_hps() {
-    if (thread_hp_idx_start != -1) {
-      for (int i = 0; i < MAX_HAZARD_PTS_PER_THREAD; ++i) {
-        hazard_pointers[thread_hp_idx_start + i].store(nullptr, std::memory_order_release);
-      }
+    std::thread::id this_id = std::this_thread::get_id();
+    std::lock_guard<std::mutex> lock(thread_id_mutex);
+    if (hazard_pointers.contains(this_id)) {
+      hazard_pointers.erase(this_id);
     }
   }
 
@@ -118,10 +135,12 @@ public:
   void scan() {
     // Step 1: Collect all active hazard pointers from all threads.
     std::vector<T *> hazard_set;
-    for (int i = 0; i < MAX_THREADS * MAX_HAZARD_PTS_PER_THREAD; ++i) {
-      T *p = hazard_pointers[i].load(std::memory_order_acquire);
-      if (p) {
-        hazard_set.push_back(p);
+    for (auto& [key, value] : hazard_pointers) {
+      for (size_t j = 0; j < MAX_HAZARD_PTS_PER_THREAD; ++j) {
+        T *p = value[j].load(std::memory_order_acquire);
+        if (p) {
+          hazard_set.push_back(p);
+        }
       }
     }
 
@@ -148,15 +167,7 @@ public:
 
     // Step 3: Delete the safe pointers.
     for (T *p : to_delete) {
-      // Note: We need to know the original type to delete correctly.
-      // For a generic manager, this is a limitation.
-      // In a real system, you'd use a type-erased deleter or a specific manager per type.
-      // For this example, we'll assume we know the type in the data structure itself.
-      // We'll cast to Node<T> later in the example.
-      // std::cout << "DELETING: " << p << std::endl; // Debugging
-      delete p; // Generic delete; this is problematic for classes.
-                                  // A better approach is to store a lambda/function pointer
-                                  // for the correct deleter in the retired_list.
+      delete p;
     }
   }
     
@@ -176,8 +187,9 @@ private:
 public:
   // Constructor: Acquires a slot and sets it to the guarded_ptr.
   // `idx_in_thread` specifies which of the thread's HP slots to use (0, 1, etc.)
-  HazardPointerGuard(T *guarded_ptr = nullptr, int idx_in_thread = 0) {
-    hp_slot = HazardPointerManager<T>::instance().get_hp_slot(idx_in_thread);
+  HazardPointerGuard(T *guarded_ptr = nullptr, size_t index = 0) {
+    std::thread::id this_id = std::this_thread::get_id();
+    hp_slot = HazardPointerManager<T>::instance().get_hp_slot(this_id, index);
     hp_slot->store(guarded_ptr, std::memory_order_release);
   }
 

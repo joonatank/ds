@@ -77,6 +77,10 @@ void writer(SimpleQueue *buffer, size_t n_elems) {
 }
 
 int main() {
+  std::cout << "Running int passing through lock less queue demo." << std::endl
+    << "Maximum number of hardware cores: " << std::thread::hardware_concurrency() << std::endl
+    << "Transfering " << N_ELEMS << " using " << N_WRITE_THREADS << " write threads and "
+    << N_READ_THREADS << " read threads" << std::endl;
   SimpleQueue *buffer = new SimpleQueue();
   std::vector<std::thread> readers(N_READ_THREADS);
   std::vector<std::thread> writers(N_WRITE_THREADS);

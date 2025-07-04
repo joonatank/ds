@@ -90,7 +90,9 @@ public:
     Node *node = new Node(val);
 
     auto tail = ATOMIC_LOAD(m_tail);
+    Guard guard_tail(nullptr, 2);
     while (1) {
+      guard_tail.reset(tail.ptr);
       // auto head = ATOMIC_LOAD(m_head);
       ASSERT(tail != nullptr, "queue tail dummy was destroyed", 0);
       // TODO make a debug only version of asserts for this
@@ -121,15 +123,18 @@ public:
   // dequeue
   // prefer optional over throwing, this operation will fail with multiple readers
   std::optional<int> pop() {
-    // auto head = ATOMIC_LOAD(m_head);
-    Guard guard_top(nullptr);
+    Guard guard_head(nullptr);
+    Guard guard_next(nullptr, 1);
+    Guard guard_tail(nullptr, 2);
     while (1) {
       // update head inside the loop
       auto head = ATOMIC_LOAD(m_head);
-      guard_top.reset(head.ptr);
+      guard_head.reset(head.ptr);
       ASSERT(head != nullptr, "queue head got destroyed under us", 0);
       auto tail = ATOMIC_LOAD(m_tail);
       auto next = ATOMIC_LOAD(head.ptr->next);
+      guard_tail.reset(tail.ptr);
+      guard_next.reset(next.ptr);
       if (next == ATOMIC_LOAD(ATOMIC_LOAD(m_head).ptr->next)) {
         if (ATOMIC_LOAD(tail.ptr->next) == ATOMIC_LOAD(head.ptr->next)) {
           if (next == nullptr) {
@@ -137,12 +142,6 @@ public:
           }
           ATOMIC_CAS(m_tail, tail, TaggedNode(next.ptr, tail.counter+1));
         } else {
-          // TODO this is not part of the spec
-          // but multiple (2) readers break if it's not here
-          next = ATOMIC_LOAD(head.ptr->next);
-          if (next == nullptr) {
-            continue;
-          }
           int value = next.ptr->value;
           if (ATOMIC_CAS(m_head, head, TaggedNode(next.ptr, head.counter+1))) {
             HazardPointerMgr::instance().retire(head.ptr);
