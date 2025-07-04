@@ -93,6 +93,6 @@ int main() {
     t.join();
   }
   delete buffer;
-  HazardPointerManager::instance().force_scan();
+  SimpleQueue::HazardPointerMgr::instance().force_scan();
   return 0;
 }

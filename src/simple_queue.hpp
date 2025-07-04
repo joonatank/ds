@@ -6,22 +6,7 @@
 #include "macros.hpp"
 
 namespace {
-
-class Node {
-  Node(const Node &) = delete;
-  Node &operator=(const Node &) = delete;
-public: 
-  Node(): next(nullptr) {}
-
-  Node(int v): next(nullptr), value(v) {}
-
-  // TODO change to TaggedNode (we need counter here)
-  ATOMIC_TYPE(Node *) next;
-  // TODO use void* for value
-  // requires more testing (i.e. the value is allocated / freed properly
-  // for example that storing `int` doesn't take the pointer of a temporary object
-  int value;
-};
+class Node;
 
 struct alignas(16) TaggedNode {
   Node *ptr;
@@ -32,6 +17,22 @@ struct alignas(16) TaggedNode {
     : ptr(ptr_)
     , counter(counter_)
   {}
+};
+
+class Node {
+  Node(const Node &) = delete;
+  Node &operator=(const Node &) = delete;
+public: 
+  Node(): next(nullptr) {}
+
+  Node(int v): next(nullptr), value(v) {}
+
+  // TODO change to TaggedNode (we need counter here)
+  ATOMIC_TYPE(TaggedNode) next;
+  // TODO use void* for value
+  // requires more testing (i.e. the value is allocated / freed properly
+  // for example that storing `int` doesn't take the pointer of a temporary object
+  int value;
 };
 
 bool operator==(TaggedNode const &a, TaggedNode const &b) {
@@ -57,6 +58,9 @@ class SimpleQueue {
   SimpleQueue &operator=(SimpleQueue const &) = delete;
 
 public:
+  using HazardPointerMgr = HazardPointerManager<Node>;
+  using Guard = HazardPointerGuard<Node>;
+
   ~SimpleQueue() {
     // use the same primitives as readers to ensure no data corruption
     // if there is an active writer this will hang / process forever
@@ -64,8 +68,13 @@ public:
     while (!is_empty()) {
       pop();
     }
+    auto head = ATOMIC_LOAD(m_head);
+    if (head.ptr) {
+      delete head.ptr;
+      head.ptr = nullptr;
+    }
 
-    HazardPointerManager::instance().force_scan();
+    HazardPointerMgr::instance().force_scan();
   }
 
   SimpleQueue(): m_head(nullptr), m_tail(nullptr) {
@@ -100,7 +109,7 @@ public:
         } else {
           // help move the tail forward
           // FIXME construct a new node
-          ATOMIC_CAS(m_tail, tail, TaggedNode(next, 0));
+          ATOMIC_CAS(m_tail, tail, TaggedNode(next.ptr, 0));
         }
       }
       tail = ATOMIC_LOAD(m_tail);
@@ -112,13 +121,11 @@ public:
   // dequeue
   // prefer optional over throwing, this operation will fail with multiple readers
   std::optional<int> pop() {
-    auto head = ATOMIC_LOAD(m_head);
-    int value = -1;
-
-    HazardPointerGuard<Node> guard_top(nullptr, 0);
+    // auto head = ATOMIC_LOAD(m_head);
+    Guard guard_top(nullptr);
     while (1) {
       // update head inside the loop
-      head = ATOMIC_LOAD(m_head);
+      auto head = ATOMIC_LOAD(m_head);
       guard_top.reset(head.ptr);
       ASSERT(head != nullptr, "queue head got destroyed under us", 0);
       auto tail = ATOMIC_LOAD(m_tail);
@@ -128,7 +135,7 @@ public:
           if (next == nullptr) {
             return std::nullopt;
           }
-          ATOMIC_CAS(m_tail, tail, TaggedNode(next, tail.counter+1));
+          ATOMIC_CAS(m_tail, tail, TaggedNode(next.ptr, tail.counter+1));
         } else {
           // TODO this is not part of the spec
           // but multiple (2) readers break if it's not here
@@ -136,15 +143,14 @@ public:
           if (next == nullptr) {
             continue;
           }
-          value = next->value;
-          if (ATOMIC_CAS(m_head, head, TaggedNode(next, head.counter+1))) {
-            HazardPointerManager::instance().retire(head.ptr); // Add to retired list
-            break;
+          int value = next.ptr->value;
+          if (ATOMIC_CAS(m_head, head, TaggedNode(next.ptr, head.counter+1))) {
+            HazardPointerMgr::instance().retire(head.ptr);
+            return std::make_optional(value);
           }
         }
       }
     }
-    return std::make_optional(value);
   }
 
   int head() const {
@@ -154,7 +160,7 @@ public:
     if (next == nullptr) {
       throw std::out_of_range("No head");
     }
-    return next->value;
+    return next.ptr->value;
   }
 
   bool is_empty() const noexcept {

@@ -5,7 +5,6 @@
 #include "hazard_ptr.hpp"
 #include "macros.hpp"
 
-// --- 3. Lock-Free Stack using Hazard Pointers ---
 template<typename T>
 struct Node {
   T data;
@@ -21,6 +20,9 @@ class LockFreeStack {
 public:
   LockFreeStack() : top(nullptr) {}
 
+  using HazardPointerMgr = HazardPointerManager<Node<T>>;
+  using Guard = HazardPointerGuard<Node<T>>;
+
   // Destructor: Clean up remaining nodes
   ~LockFreeStack() {
     Node<T>* current = top.load();
@@ -31,7 +33,7 @@ public:
         current = next_node;
     }
     // Force a final scan to clean up any still-retired nodes
-    HazardPointerManager::instance().force_scan();
+    HazardPointerMgr::instance().force_scan();
   }
 
   void push(T val) {
@@ -46,8 +48,8 @@ public:
   std::optional<T> pop() {
     Node<T>* old_top;
     // HazardPointerGuard will set hp_slot[0] to nullptr on exit
-    HazardPointerGuard<Node<T>> guard_top(nullptr, 0); // Guard for 'old_top'
 
+    Guard guard_top(nullptr, 0);
     while (true) {
       old_top = ATOMIC_LOAD(top);
       if (!old_top) {
@@ -76,7 +78,7 @@ public:
           // We no longer need to guard it with our hazard pointer immediately,
           // as it's about to be retired.
           // The guard_top's destructor will clear the HP automatically.
-          HazardPointerManager::instance().retire(old_top); // Add to retired list
+          HazardPointerMgr::instance().retire(old_top);
           return old_top->data;
       }
       // If compare_exchange_weak failed, another thread intervened. Loop and retry.
