@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <optional>
 #include <thread>
+#include "hazard_ptr.hpp"
 #include "lifo.hpp"
 #include "simple_queue.hpp"
 #include "spinlock.hpp"
@@ -97,6 +98,6 @@ int main() {
     t.join();
   }
   delete buffer;
-  SimpleQueue::HazardPointerMgr::instance().force_scan();
+  HazardPointerManager::instance().force_scan();
   return 0;
 }

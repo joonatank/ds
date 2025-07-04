@@ -4,6 +4,7 @@
 #include <mutex> // For the retired list, can be made lock-free too, but adds complexity
 #include <algorithm> // For std::find
 #include <thread>
+#include <utility>
 #include <vector>
 #include <atomic>
 #include "macros.hpp"
@@ -42,13 +43,10 @@ private:
 // --- 1. Hazard Pointer Manager ---
 // This class manages the global pool of hazard pointers and the retired list.
 // TODO turn into a template so we can call the correct destructors
-template<typename T>
 class HazardPointerManager {
 private:
   // Max number of hazard pointers any single thread can concurrently hold.
   // E.g., for a lock-free queue, a thread might need to guard 'head' and 'tail'.
-  // TODO our queue has issues so we need to have this at 300 instead of 2 or 4
-  // otherwise it crashes (too early delete)
   static constexpr size_t MAX_HAZARD_PTS_PER_THREAD = 4;
 
   // Maximum number of threads that can use hazard pointers simultaneously.
@@ -58,34 +56,33 @@ private:
   // Threshold for retired list size to trigger a scan.
   static constexpr size_t RETIRED_THRESHOLD = 2 * MAX_THREADS * MAX_HAZARD_PTS_PER_THREAD;
 
-  std::map<std::thread::id, Array<std::atomic<T *>>> hazard_pointers;
+  std::map<std::thread::id, Array<std::atomic<void *>>> hazard_pointers;
 
+  typedef std::vector<std::pair<void *, void (*)(void *)>> RetiredList;
   // Global retired list. Pointers here are candidates for deletion.
-  std::vector<T *> retired_list;
+  RetiredList retired_list;
   std::mutex retired_mutex; // Protects access to retired_list
-
   inline thread_local static bool is_thread_initialized = false; // Tracks if thread_local cleanup is registered
-
-  std::mutex thread_id_mutex; // Protects next_thread_id assignment
+  std::mutex map_mutex;
 
   HazardPointerManager() {}
 
 public:
   // Get the singleton instance
   static HazardPointerManager& instance() {
-    static HazardPointerManager<T> instance_;
+    static HazardPointerManager instance_;
     return instance_;
   }
 
   // Get a specific hazard pointer slot for the current thread.
   // 'idx_in_thread' is 0 for the first HP, 1 for the second, etc.
-  std::atomic<T *> *get_hp_slot(std::thread::id idx_in_thread, size_t index) {
+  std::atomic<void *> *get_hp_slot(std::thread::id idx_in_thread, size_t index) {
     std::thread::id this_id = std::this_thread::get_id();
-    std::lock_guard<std::mutex> lock(thread_id_mutex);
+    std::lock_guard<std::mutex> lock(map_mutex);
     if (!hazard_pointers.contains(this_id)) {
       // initialise for this thread
       ASSERT(!is_thread_initialized, "Hazard pointers and initialise are out of sync", 0);
-      hazard_pointers.insert_or_assign(this_id, Array<std::atomic<T *>>(MAX_HAZARD_PTS_PER_THREAD));
+      hazard_pointers.insert_or_assign(this_id, Array<std::atomic<void *>>(MAX_HAZARD_PTS_PER_THREAD));
       for (size_t j = 0; j < MAX_HAZARD_PTS_PER_THREAD; ++j) {
         hazard_pointers[this_id][j].store(nullptr, std::memory_order_relaxed);
       }
@@ -108,21 +105,21 @@ public:
   // Clear all hazard pointers for the current thread.
   void clear_current_thread_hps() {
     std::thread::id this_id = std::this_thread::get_id();
-    std::lock_guard<std::mutex> lock(thread_id_mutex);
+    std::lock_guard<std::mutex> lock(map_mutex);
     if (hazard_pointers.contains(this_id)) {
       hazard_pointers.erase(this_id);
     }
   }
 
   // Add a pointer to the retired list.
-  void retire(T *ptr) {
+  void retire(void *ptr, void (* del)(void *)) {
     if (!ptr) {
       return;
     }
 
     {
       std::lock_guard<std::mutex> lock(retired_mutex);
-      retired_list.push_back(ptr);
+      retired_list.push_back(std::make_pair(ptr, del));
     }
 
     // Trigger a scan if the retired list is too large
@@ -134,12 +131,15 @@ public:
   // Perform the reclamation scan.
   void scan() {
     // Step 1: Collect all active hazard pointers from all threads.
-    std::vector<T *> hazard_set;
-    for (auto& [key, value] : hazard_pointers) {
-      for (size_t j = 0; j < MAX_HAZARD_PTS_PER_THREAD; ++j) {
-        T *p = value[j].load(std::memory_order_acquire);
-        if (p) {
-          hazard_set.push_back(p);
+    std::vector<void *> hazard_set;
+    {
+      std::lock_guard<std::mutex> lock(map_mutex);
+      for (auto& [key, value] : hazard_pointers) {
+        for (size_t j = 0; j < MAX_HAZARD_PTS_PER_THREAD; ++j) {
+          void *p = value[j].load(std::memory_order_acquire);
+          if (p) {
+            hazard_set.push_back(p);
+          }
         }
       }
     }
@@ -149,25 +149,25 @@ public:
     std::sort(hazard_set.begin(), hazard_set.end());
 
     // Step 2: Move safe pointers from retired_list to a to_delete list.
-    std::vector<T *> to_delete;
-    std::vector<T *> remaining_retired;
+    RetiredList to_delete;
+    RetiredList remaining_retired;
 
     {
       std::lock_guard<std::mutex> lock(retired_mutex);
-      for (T *p : retired_list) {
+      for (auto elem : retired_list) {
         // If 'p' is NOT in the hazard_set, it's safe to delete.
-        if (!std::binary_search(hazard_set.begin(), hazard_set.end(), p)) {
-          to_delete.push_back(p);
+        if (!std::binary_search(hazard_set.begin(), hazard_set.end(), elem.first)) {
+          to_delete.push_back(elem);
         } else {
-          remaining_retired.push_back(p);
+          remaining_retired.push_back(elem);
         }
       }
       retired_list = std::move(remaining_retired); // Update retired_list
     }
 
     // Step 3: Delete the safe pointers.
-    for (T *p : to_delete) {
-      delete p;
+    for (auto elem : to_delete) {
+      elem.second(elem.first);
     }
   }
     
@@ -179,17 +179,16 @@ public:
 
 // --- 2. RAII Guard for Hazard Pointers ---
 // This ensures hazard pointers are properly set and cleared.
-template<typename T>
 class HazardPointerGuard {
 private:
-  std::atomic<T *>* hp_slot;
+  std::atomic<void *>* hp_slot;
 
 public:
   // Constructor: Acquires a slot and sets it to the guarded_ptr.
   // `idx_in_thread` specifies which of the thread's HP slots to use (0, 1, etc.)
-  HazardPointerGuard(T *guarded_ptr = nullptr, size_t index = 0) {
+  HazardPointerGuard(void *guarded_ptr = nullptr, size_t index = 0) {
     std::thread::id this_id = std::this_thread::get_id();
-    hp_slot = HazardPointerManager<T>::instance().get_hp_slot(this_id, index);
+    hp_slot = HazardPointerManager::instance().get_hp_slot(this_id, index);
     hp_slot->store(guarded_ptr, std::memory_order_release);
   }
 
@@ -201,7 +200,7 @@ public:
   }
 
   // Allow changing the guarded pointer.
-  void reset(T *new_ptr) {
+  void reset(void *new_ptr) {
     hp_slot->store(new_ptr, std::memory_order_release);
   }
 

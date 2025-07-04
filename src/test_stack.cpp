@@ -50,7 +50,7 @@ int main() {
   std::cout << "Total items popped: " << pop_count.load() << std::endl;
 
   // Force a final scan to clean up any remaining retired nodes
-  LockFreeStack<int>::HazardPointerMgr::instance().force_scan();
+  HazardPointerManager::instance().force_scan();
 
   // The stack destructor will also attempt to clean up any remaining nodes
   // and force a final scan.

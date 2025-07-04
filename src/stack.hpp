@@ -5,6 +5,7 @@
 #include "hazard_ptr.hpp"
 #include "macros.hpp"
 
+namespace {
 template<typename T>
 struct Node {
   T data;
@@ -16,12 +17,15 @@ struct Node {
 };
 
 template<typename T>
+void delete_node(void *ptr) {
+  delete reinterpret_cast<Node<T> *>(ptr);
+}
+}
+
+template<typename T>
 class LockFreeStack {
 public:
   LockFreeStack() : top(nullptr) {}
-
-  using HazardPointerMgr = HazardPointerManager<Node<T>>;
-  using Guard = HazardPointerGuard<Node<T>>;
 
   // Destructor: Clean up remaining nodes
   ~LockFreeStack() {
@@ -33,7 +37,7 @@ public:
         current = next_node;
     }
     // Force a final scan to clean up any still-retired nodes
-    HazardPointerMgr::instance().force_scan();
+    HazardPointerManager::instance().force_scan();
   }
 
   void push(T val) {
@@ -49,7 +53,7 @@ public:
     Node<T>* old_top;
     // HazardPointerGuard will set hp_slot[0] to nullptr on exit
 
-    Guard guard_top(nullptr, 0);
+    HazardPointerGuard guard_top(nullptr, 0);
     while (true) {
       old_top = ATOMIC_LOAD(top);
       if (!old_top) {
@@ -78,7 +82,7 @@ public:
           // We no longer need to guard it with our hazard pointer immediately,
           // as it's about to be retired.
           // The guard_top's destructor will clear the HP automatically.
-          HazardPointerMgr::instance().retire(old_top);
+          HazardPointerManager::instance().retire(old_top, &delete_node<T>);
           return old_top->data;
       }
       // If compare_exchange_weak failed, another thread intervened. Loop and retry.

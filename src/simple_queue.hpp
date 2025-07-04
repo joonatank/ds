@@ -44,6 +44,12 @@ bool operator!=(TaggedNode const &a, TaggedNode const &b) {
 }
 }
 
+namespace {
+inline void delete_node(void *ptr) {
+  delete reinterpret_cast<Node *>(ptr);
+}
+}
+
 /// Non template (C style) version of MPMC queue
 class SimpleQueue {
   // Never acceptable since we'd copy pointers to internal Nodes
@@ -58,9 +64,6 @@ class SimpleQueue {
   SimpleQueue &operator=(SimpleQueue const &) = delete;
 
 public:
-  using HazardPointerMgr = HazardPointerManager<Node>;
-  using Guard = HazardPointerGuard<Node>;
-
   ~SimpleQueue() {
     // use the same primitives as readers to ensure no data corruption
     // if there is an active writer this will hang / process forever
@@ -74,7 +77,7 @@ public:
       head.ptr = nullptr;
     }
 
-    HazardPointerMgr::instance().force_scan();
+    HazardPointerManager::instance().force_scan();
   }
 
   SimpleQueue(): m_head(nullptr), m_tail(nullptr) {
@@ -90,7 +93,7 @@ public:
     Node *node = new Node(val);
 
     auto tail = ATOMIC_LOAD(m_tail);
-    Guard guard_tail(nullptr, 2);
+    HazardPointerGuard guard_tail(nullptr, 2);
     while (1) {
       guard_tail.reset(tail.ptr);
       // auto head = ATOMIC_LOAD(m_head);
@@ -123,9 +126,9 @@ public:
   // dequeue
   // prefer optional over throwing, this operation will fail with multiple readers
   std::optional<int> pop() {
-    Guard guard_head(nullptr);
-    Guard guard_next(nullptr, 1);
-    Guard guard_tail(nullptr, 2);
+    HazardPointerGuard guard_head(nullptr);
+    HazardPointerGuard guard_next(nullptr, 1);
+    HazardPointerGuard guard_tail(nullptr, 2);
     while (1) {
       // update head inside the loop
       auto head = ATOMIC_LOAD(m_head);
@@ -144,7 +147,7 @@ public:
         } else {
           int value = next.ptr->value;
           if (ATOMIC_CAS(m_head, head, TaggedNode(next.ptr, head.counter+1))) {
-            HazardPointerMgr::instance().retire(head.ptr);
+            HazardPointerManager::instance().retire(head.ptr, &delete_node);
             return std::make_optional(value);
           }
         }
